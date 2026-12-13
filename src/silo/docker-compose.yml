@@ -1,0 +1,200 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Silo CMS 1.9.0 is a small
+    # headless CMS in one container
+    # on your TerraMaster NAS:
+    # define collections with JSON
+    # Schema, fill in the generated
+    # admin forms at
+    # http://<NAS>:19044/, and read
+    # and write plain JSON entries
+    # over a REST API, with a media
+    # library, search, trash,
+    # export/import and an MCP
+    # endpoint for AI tools.
+    # Packaged unmodified from the
+    # upstream author's official
+    # Docker Hub image
+    # labsatquicko/silo:1.9.0,
+    # version-pinned for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not latest.
+    # One Bun process with an
+    # embedded SQLite database; no
+    # Postgres, Redis or other
+    # external service is needed.
+    # Licence: AGPL-3.0 (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt). silo
+    # is a project of org-quicko
+    # and the name is not used to
+    # endorse this package.
+    image: labsatquicko/silo:1.9.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # One mount: the app data
+    # folder's data/ is /data in
+    # the container. It holds the
+    # SQLite database (projects,
+    # collections, entries and the
+    # hashes of API keys), media/
+    # uploads, silo.toml when
+    # settings are saved, plus,
+    # before you collect it,
+    # ROOT_API_KEY.txt (mode 600)
+    # and the empty marker
+    # .root-key-issued. Privacy:
+    # entries, media and key
+    # hashes live only in this
+    # folder; deleting the app
+    # data folder deletes them
+    # together. Backups hold
+    # everything, so keep copies
+    # private. Use a local disk,
+    # not an SMB/NFS share (SQLite
+    # locking).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # Admin UI and API:
+    # http://<NAS>:19044/ (8090
+    # inside the container). Plain
+    # HTTP, one published port.
+    # Authentication: silo has no
+    # user accounts or sessions;
+    # access is by API key only,
+    # and no fixed, default or
+    # demo key is packaged.
+    # Upstream prints the first
+    # root key once to the
+    # container log; this package
+    # instead mints it before the
+    # server first starts and
+    # writes it to
+    # data/ROOT_API_KEY.txt in the
+    # app data folder (mode 600,
+    # never printed to the log).
+    # Read it with the TOS file
+    # manager, connect the admin
+    # UI with that key, store it
+    # safely, then delete that
+    # file; the marker file stops
+    # a new root key being minted
+    # on later starts. If every
+    # key is lost, stop the app,
+    # delete data/.root-key-issued
+    # with the file manager and
+    # start it again to mint a
+    # fresh root key into
+    # ROOT_API_KEY.txt, then
+    # revoke the lost keys. Mint
+    # narrower keys for programs
+    # and treat every key as a
+    # credential. Reads are
+    # public by design for
+    # collections whose schema
+    # does not set "x-silo-auth":
+    # true, and the media catalog
+    # and media files can be read
+    # without a key, so set
+    # x-silo-auth on private
+    # collections and keep port
+    # 19044 on a trusted LAN only;
+    # reach it from outside
+    # through a VPN or an HTTPS
+    # reverse proxy and never
+    # expose it directly to the
+    # internet.
+    ports:
+      - "19044:8090"
+    # No secret is written in this
+    # file: the root key is
+    # generated into the app data
+    # folder (see the entrypoint
+    # below) and only its hash is
+    # kept in the database.
+    # Authentication cannot be
+    # switched off and remote
+    # schema $refs are not fetched
+    # as packaged. Third-party
+    # API disclosure is in the
+    # comments at the end of this
+    # service.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - SILO_AUTH_DISABLED=false
+      - SILO_SCHEMA_ALLOW_REMOTE_REFS=false
+    # Runs as the unprivileged
+    # user 1000:1000 (the image's
+    # bun user) from the first
+    # process; no root phase and
+    # no capability is requested.
+    # Everything silo writes is
+    # inside /data, and it listens
+    # on the unprivileged port
+    # 8090, so no root operation
+    # is needed. The app data
+    # folder must be writable by
+    # uid/gid 1000. No privileged
+    # mode, host networking or
+    # devices are used.
+    user: "1000:1000"
+    # The wrapper only mints the
+    # first root API key when the
+    # marker file is missing,
+    # using upstream's own offline
+    # keys command before the
+    # server starts, writes the
+    # secret to ROOT_API_KEY.txt
+    # (mode 600) without printing
+    # it to the log, touches the
+    # marker so later starts mint
+    # nothing, then execs the
+    # upstream server command.
+    # Because a key then already
+    # exists, upstream's own
+    # first-run banner never
+    # prints a key to the log.
+    entrypoint: ["sh", "-c", "mkdir -p /data/media; if [ ! -e /data/.root-key-issued ]; then out=$(bun run apps/server/src/main.ts keys create --preset root --label root) || exit 1; key=$(printf '%s' \"$out\" | grep -o 'silo_[A-Za-z0-9_-]*' | head -n 1); [ -n \"$key\" ] || exit 1; umask 077; printf '%s\\n' \"$key\" > /data/ROOT_API_KEY.txt; chmod 600 /data/ROOT_API_KEY.txt; touch /data/.root-key-issued; fi; exec bun run apps/server/src/main.ts serve"]
+    # Real probe, the same one
+    # the image itself declares:
+    # /api/health answers 200 with
+    # the status and version once
+    # the server is up. It only
+    # talks to 127.0.0.1 inside
+    # the container.
+    healthcheck:
+      test: ["CMD", "bun", "-e", "try { const response = await fetch(\"http://127.0.0.1:8090/api/health\"); process.exit(response.ok ? 0 : 1); } catch { process.exit(1); }"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Third-party API disclosure:
+    # silo sends no telemetry or
+    # analytics and makes no
+    # update check. As packaged
+    # it contacts outside systems
+    # only for things you set up
+    # yourself: webhooks you
+    # create (event data is sent
+    # to the address you give),
+    # an S3-compatible bucket or
+    # a Postgres database if you
+    # configure one instead of
+    # the local disk and SQLite,
+    # another silo instance you
+    # copy or import from, and
+    # plugins you install, which
+    # act through the API with
+    # the claims you grant them.
+    # Remote schema $refs are not
+    # fetched as packaged. The
+    # MCP endpoint at /api/mcp
+    # needs an API key like the
+    # rest of the API.
+
+x-app-meta:
+  web:
+    port: 19044
+    protocol: http
